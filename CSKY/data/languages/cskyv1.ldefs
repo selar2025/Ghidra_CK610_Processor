@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<language_definitions>
+
+   <language processor="CSKY"
+            endian="little"
+            size="32"
+            variant="CK610"
+            version="1.0"
+            slafile="cskyv1.sla"
+            processorspec="cskyv1.pspec"
+            id="CSKY:LE:32:CK610">
+    <description>C-SKY CK610 (V1)</description>
+    <compiler name="default" spec="cskyv1.cspec" id="default"/>
+  </language>
+
+</language_definitions>

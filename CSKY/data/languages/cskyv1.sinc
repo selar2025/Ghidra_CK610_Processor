@@ -1,0 +1,544 @@
+# Sleigh include file for C-SKY V1 (CK610)
+# Reference: csky-opc.h and MCORE implementation
+
+define token op16 (16)
+   regX      = (0, 3)
+   regY      = (4, 7)
+   regZ      = (8, 11)
+
+   # Unattached fields for index checks in semantics
+   regX_idx  = (0, 3)
+   regY_idx  = (4, 7)
+   regZ_idx  = (8, 11)
+
+   imm4      = (4, 7)
+   imm5      = (4, 8)
+   imm7      = (4, 10)
+   imm8      = (0, 7)
+
+   disp8     = (0, 7)
+   disp11    = (0, 10)
+
+   psr_mask  = (0, 2)
+   psr_op    = (3, 3)
+   vec2      = (0, 1)
+
+   op15_4    = (4, 15)
+   op15_8    = (8, 15)
+   op15_9    = (9, 15)
+   op15_11   = (11, 15)
+   op15_12   = (12, 15)
+;
+
+define token fpu_ext (16)
+   fpu_op16  = (0, 15)
+   fpu_r1    = (0, 4)
+   fpu_r2    = (5, 9)
+   fpu_r3    = (10, 14)
+   fpu_rm    = (13, 17)
+;
+
+attach variables [ regX regY regZ ] [
+	r0  r1  r2  r3  r4  r5  r6  r7
+	r8  r9  r10 r11 r12 r13 r14 r15
+];
+
+attach variables [ fpu_r1 fpu_r2 fpu_r3 ] [
+	fr0  fr1  fr2  fr3  fr4  fr5  fr6  fr7
+	fr8  fr9  fr10 fr11 fr12 fr13 fr14 fr15
+	fr16 fr17 fr18 fr19 fr20 fr21 fr22 fr23
+	fr24 fr25 fr26 fr27 fr28 fr29 fr30 fr31
+];
+
+# Relocations / Branch targets
+branch_tgt: tgt is disp11 [ tgt = inst_start + 2 + (disp11 << 1); ] { export *[const]:4 tgt; }
+lrw_label: tgt is disp8 [ tgt = (inst_start + 2 + (disp8 << 2)) & 0xFFFFFFFC; ] { export *[const]:4 tgt; }
+
+# Macros
+macro rotl32(out, a, b) {
+	local d:4 = b & 31;
+	out = (a << d) | (a >> (32 - d));
+}
+
+# Instructions
+
+:abs regX is op15_4=0x01e & regX {
+    if (regX s< 0) { regX = -regX; }
+}
+
+:add regX, regY is op15_8=0x1c & regY & regX {
+    regX = regX + regY;
+}
+
+:addc regX, regY is op15_8=0x06 & regY & regX {
+    local tmp = regX;
+    regX = regX + regY + zext(C);
+    C = carry(tmp, regY) || carry(tmp+regY, zext(C));
+}
+
+:addi regX, imm5 is op15_9=0x10 & imm5 & regX {
+    regX = regX + (zext(imm5) + 1);
+}
+
+:addu regX, regY is op15_8=0x1c & regY & regX {
+    regX = regX + regY;
+}
+
+:and regX, regY is op15_8=0x16 & regY & regX {
+    regX = regX & regY;
+}
+
+:andi regX, imm5 is op15_9=0x17 & imm5 & regX {
+    regX = regX & zext(imm5);
+}
+
+:andn regX, regY is op15_8=0x1f & regY & regX {
+    regX = regX & (~regY);
+}
+
+:asr regX, regY is op15_8=0x1a & regY & regX {
+    regX = regX s>> (regY & 31);
+}
+
+:asrc regX is op15_4=0x3a0 & regX {
+    C = (regX & 1) != 0;
+    regX = regX s>> 1;
+}
+
+:asri regX, imm5 is op15_9=0x1d & imm5 & regX {
+    if (imm5 != 0) { regX = regX s>> imm5; }
+}
+
+:bclri regX, imm5 is op15_9=0x18 & imm5 & regX {
+    regX = regX & ~(1 << imm5);
+}
+
+:bf branch_tgt is op15_11=0x1d & branch_tgt {
+    if (!C) goto branch_tgt;
+}
+
+:bgeni regX, imm5 is op15_9=0x19 & imm5 & regX {
+    regX = 1 << imm5;
+}
+
+:bgenr regX, regY is op15_8=0x13 & regY & regX {
+    regX = 1 << (regY & 31);
+}
+
+:bkpt is op15_4=0x000 & regX=0 {
+    goto halt;
+}
+
+:bmaski regX, imm5 is op15_9=0x16 & imm5 & regX {
+    regX = (1 << (zext(imm5)+1)) - 1;
+}
+
+:brev regX is op15_4=0x00f & regX {
+    local val = regX;
+    local res = 0;
+    local i = 0;
+    <loop>
+    res = (res << 1) | (val & 1);
+    val = val >> 1;
+    i = i + 1;
+    if (i < 32) goto <loop>;
+    regX = res;
+}
+
+:br branch_tgt is op15_11=0x1e & branch_tgt {
+    goto branch_tgt;
+}
+
+:bseti regX, imm5 is op15_9=0x1a & imm5 & regX {
+    regX = regX | (1 << imm5);
+}
+
+:bsr branch_tgt is op15_11=0x1f & branch_tgt {
+    r15 = inst_start + 2;
+    call branch_tgt;
+}
+
+:bt branch_tgt is op15_11=0x1c & branch_tgt {
+    if (C) goto branch_tgt;
+}
+
+:btsti regX, imm5 is op15_9=0x1b & imm5 & regX {
+    C = (regX & (1 << imm5)) != 0;
+}
+
+:clrf regX is op15_4=0x01d & regX {
+    if (!C) { regX = 0; }
+}
+
+:clrt regX is op15_4=0x01c & regX {
+    if (C) { regX = 0; }
+}
+
+:cmphs regX, regY is op15_8=0x0c & regY & regX {
+    C = regX >= regY;
+}
+
+:cmplt regX, regY is op15_8=0x0d & regY & regX {
+    C = regX s< regY;
+}
+
+:cmplti regX, imm5 is op15_9=0x11 & imm5 & regX {
+    C = regX s< (zext(imm5) + 1);
+}
+
+:cmpne regX, regY is op15_8=0x0f & regY & regX {
+    C = regX != regY;
+}
+
+:cmpnei regX, imm5 is op15_9=0x15 & imm5 & regX {
+    C = regX != zext(imm5);
+}
+
+:divs regX, r1 is op15_4=0x321 & regX & regY=1 {
+    regX = regX s/ r1;
+}
+
+:divu regX, r1 is op15_4=0x2c1 & regX & regY=1 {
+    regX = regX / r1;
+}
+
+:doze is op15_4=0x000 & regX=6 { }
+
+:ff1 regX is op15_4=0x00e & regX {
+    local val = regX;
+    local res = 32;
+    if (val == 0) goto <done>;
+    res = 0;
+    <loop>
+    if ((val & 0x80000000) != 0) goto <done>;
+    val = val << 1;
+    res = res + 1;
+    if (res < 32) goto <loop>;
+    <done>
+    regX = res;
+}
+
+:idly4 is op15_4=0x000 & regX=7 { }
+
+:incf regX is op15_4=0x00b & regX {
+    if (!C) { regX = regX + 1; }
+}
+
+:inct regX is op15_4=0x00a & regX {
+    if (C) { regX = regX + 1; }
+}
+
+:ixh regX, regY is op15_8=0x1d & regY & regX {
+    regX = regX + (regY << 1);
+}
+
+:ixw regX, regY is op15_8=0x15 & regY & regX {
+    regX = regX + (regY << 2);
+}
+
+:jmp regX is op15_4=0x00c & regX {
+    if (regX == r15) { return [regX]; }
+    goto [regX];
+}
+
+:jmpi lrw_label is op15_12=0x7 & regZ_idx=0 & lrw_label {
+    local addr = *[ram]:4 lrw_label;
+    goto [addr];
+}
+
+:jsr regX is op15_4=0x00d & regX {
+    r15 = inst_start + 2;
+    call [regX];
+}
+
+:jsri lrw_label is op15_12=0x7 & regZ_idx=15 & lrw_label {
+    r15 = inst_start + 2;
+    local addr = *[ram]:4 lrw_label;
+    call [addr];
+}
+
+:ld.b regZ, (regX, imm4) is op15_12=0xa & regZ & imm4 & regX {
+    regZ = zext(*[ram]:1 (regX + zext(imm4)));
+}
+
+:ld.h regZ, (regX, imm4) is op15_12=0xc & regZ & imm4 & regX {
+    local disp = zext(imm4) << 1;
+    regZ = zext(*[ram]:2 (regX + disp));
+}
+
+:ld.w regZ, (regX, imm4) is op15_12=0x8 & regZ & imm4 & regX {
+    local disp = zext(imm4) << 2;
+    regZ = *[ram]:4 (regX + disp);
+}
+
+:ldm regZ-r15, (r0) is op15_4=0x006 & regZ & regZ_idx {
+    local ptr = r0;
+    if (0 >= regZ_idx)  { r0 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (1 >= regZ_idx)  { r1 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (2 >= regZ_idx)  { r2 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (3 >= regZ_idx)  { r3 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (4 >= regZ_idx)  { r4 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (5 >= regZ_idx)  { r5 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (6 >= regZ_idx)  { r6 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (7 >= regZ_idx)  { r7 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (8 >= regZ_idx)  { r8 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (9 >= regZ_idx)  { r9 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (10 >= regZ_idx) { r10 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (11 >= regZ_idx) { r11 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (12 >= regZ_idx) { r12 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (13 >= regZ_idx) { r13 = *[ram]:4 ptr; ptr = ptr + 4; }
+    if (14 >= regZ_idx) { r14 = *[ram]:4 ptr; ptr = ptr + 4; }
+    r15 = *[ram]:4 ptr; ptr = ptr + 4;
+    if (regZ_idx > 0) { r0 = ptr; }
+}
+
+:ldq r4-r7, (regX) is op15_4=0x004 & regX {
+    r4 = *[ram]:4 (regX + 0);
+    r5 = *[ram]:4 (regX + 4);
+    r6 = *[ram]:4 (regX + 8);
+    r7 = *[ram]:4 (regX + 12);
+}
+
+:lrw regZ, lrw_label is op15_12=0x7 & regZ & regZ_idx != 0 & regZ_idx != 15 & lrw_label {
+    regZ = *[ram]:4 lrw_label;
+}
+
+:lsl regX, regY is op15_8=0x1b & regY & regX {
+    regX = regX << (regY & 31);
+}
+
+:lslc regX is op15_4=0x3c0 & regX {
+    C = (regX >> 31) != 0;
+    regX = regX << 1;
+}
+
+:lsli regX, imm5 is op15_9=0x1e & imm5 & regX {
+    regX = regX << imm5;
+}
+
+:lsr regX, regY is op15_8=0x0b & regY & regX {
+    regX = regX >> (regY & 31);
+}
+
+:lsrc regX is op15_4=0x3e0 & regX {
+    C = (regX & 1) != 0;
+    regX = regX >> 1;
+}
+
+:lsri regX, imm5 is op15_9=0x1f & imm5 & regX {
+    regX = regX >> imm5;
+}
+
+:mac regX, regY is op15_8=0x04 & regY & regX {
+    local tmp = zext(regX) * zext(regY);
+    local acc = (hi << 32) | lo;
+    acc = acc + tmp;
+    hi = acc >> 32;
+    lo = acc:4;
+}
+
+:mfcr regX, regY is op15_9=0x08 & regY & regX {
+    regX = regY;
+}
+
+:mov regX, regY is op15_8=0x12 & regY & regX {
+    regX = regY;
+}
+
+:movf regX, regY is op15_8=0x0a & regY & regX {
+    if (!C) { regX = regY; }
+}
+
+:movi regX, imm7 is op15_11=0x0c & imm7 & regX {
+    regX = zext(imm7);
+}
+
+:movt regX, regY is op15_8=0x02 & regY & regX {
+    if (C) { regX = regY; }
+}
+
+:mtcr regX, regY is op15_9=0x0c & regY & regX {
+    regY = regX;
+}
+
+:mult regX, regY is op15_8=0x03 & regY & regX {
+    regX = regX * regY;
+}
+
+:mvc regX is op15_4=0x020 & regX {
+    regX = zext(C);
+}
+
+:mvcv regX is op15_4=0x030 & regX {
+    regX = ~zext(C);
+}
+
+:mvtc is op15_4=0x000 & regX=0xc { }
+
+:not regX is op15_4=0x01f & regX {
+    regX = ~regX;
+}
+
+:or regX, regY is op15_8=0x1e & regY & regX {
+    regX = regX | regY;
+}
+
+:psrclr psr_mask is op15_4=0x11f & psr_op=0 & psr_mask {
+    PSR = PSR & ~zext(psr_mask);
+}
+:psrset psr_mask is op15_4=0x11f & psr_op=1 & psr_mask {
+    PSR = PSR | zext(psr_mask);
+}
+
+:rfi is op15_4=0x000 & regX=3 { return [EPC]; }
+
+:rotli regX, imm5 is op15_9=0x1c & imm5 & regX {
+    rotl32(regX, regX, imm5);
+}
+
+:rsub regX, regY is op15_8=0x14 & regY & regX {
+    regX = regY - regX;
+}
+
+:rsubi regX, imm5 is op15_9=0x14 & imm5 & regX {
+    regX = imm5 - regX;
+}
+
+:rte is op15_4=0x000 & regX=2 { return [EPC]; }
+
+:sextb regX is op15_4=0x015 & regX {
+    regX = sext(regX:1);
+}
+
+:sexth regX is op15_4=0x017 & regX {
+    regX = sext(regX:2);
+}
+
+:st.b regZ, (regX, imm4) is op15_12=0xb & regZ & imm4 & regX {
+    *[ram]:1 (regX + zext(imm4)) = regZ:1;
+}
+
+:st.h regZ, (regX, imm4) is op15_12=0xd & regZ & imm4 & regX {
+    local disp = zext(imm4) << 1;
+    *[ram]:2 (regX + disp) = regZ:2;
+}
+
+:st.w regZ, (regX, imm4) is op15_12=0x9 & regZ & imm4 & regX {
+    local disp = zext(imm4) << 2;
+    *[ram]:4 (regX + disp) = regZ;
+}
+
+:stm regX-r15, (r0) is op15_4=0x007 & regX & regX_idx {
+    local ptr = r0;
+    if (0 >= regX_idx)  { *[ram]:4 ptr = r0; ptr = ptr + 4; }
+    if (1 >= regX_idx)  { *[ram]:4 ptr = r1; ptr = ptr + 4; }
+    if (2 >= regX_idx)  { *[ram]:4 ptr = r2; ptr = ptr + 4; }
+    if (3 >= regX_idx)  { *[ram]:4 ptr = r3; ptr = ptr + 4; }
+    if (4 >= regX_idx)  { *[ram]:4 ptr = r4; ptr = ptr + 4; }
+    if (5 >= regX_idx)  { *[ram]:4 ptr = r5; ptr = ptr + 4; }
+    if (6 >= regX_idx)  { *[ram]:4 ptr = r6; ptr = ptr + 4; }
+    if (7 >= regX_idx)  { *[ram]:4 ptr = r7; ptr = ptr + 4; }
+    if (8 >= regX_idx)  { *[ram]:4 ptr = r8; ptr = ptr + 4; }
+    if (9 >= regX_idx)  { *[ram]:4 ptr = r9; ptr = ptr + 4; }
+    if (10 >= regX_idx) { *[ram]:4 ptr = r10; ptr = ptr + 4; }
+    if (11 >= regX_idx) { *[ram]:4 ptr = r11; ptr = ptr + 4; }
+    if (12 >= regX_idx) { *[ram]:4 ptr = r12; ptr = ptr + 4; }
+    if (13 >= regX_idx) { *[ram]:4 ptr = r13; ptr = ptr + 4; }
+    if (14 >= regX_idx) { *[ram]:4 ptr = r14; ptr = ptr + 4; }
+    *[ram]:4 ptr = r15; ptr = ptr + 4;
+    if (regX_idx > 0) { r0 = ptr; }
+}
+
+:stop is op15_4=0x000 & regX=4 { goto halt; }
+
+:stq r4-r7, (regX) is op15_4=0x005 & regX {
+    *[ram]:4 (regX + 0) = r4;
+    *[ram]:4 (regX + 4) = r5;
+    *[ram]:4 (regX + 8) = r6;
+    *[ram]:4 (regX + 12) = r7;
+}
+
+:sub regX, regY is op15_8=0x05 & regY & regX {
+    regX = regX - regY;
+}
+
+:subc regX, regY is op15_8=0x07 & regY & regX {
+    local tmp = regX;
+    regX = regX - regY - zext(!C);
+    C = (tmp >= (regY + zext(!C)));
+}
+
+:subi regX, imm5 is op15_9=0x12 & imm5 & regX {
+    regX = regX - (zext(imm5) + 1);
+}
+
+:subu regX, regY is op15_8=0x05 & regY & regX {
+    local tmp = regX;
+    regX = regX - regY;
+    C = (tmp >= regY);
+}
+
+:sync is op15_4=0x000 & regX=1 { }
+
+:trap vec2 is op15_4=0x000 & regX=8 & vec2 { }
+
+:tst regX, regY is op15_8=0x0e & regY & regX {
+    C = (regX & regY) != 0;
+}
+
+:tstnbz regX is op15_4=0x019 & regX {
+    C = ((regX & 0xFF) != 0) && ((regX & 0xFF00) != 0) && ((regX & 0xFF0000) != 0) && ((regX & 0xFF000000) != 0);
+}
+
+:wait is op15_4=0x000 & regX=5 { }
+
+:xor regX, regY is op15_8=0x17 & regY & regX {
+    regX = regX ^ regY;
+}
+
+:xsr regX is op15_4=0x380 & regX {
+    local old_C = C;
+    C = (regX & 1) != 0;
+    regX = (regX >> 1) | (zext(old_C) << 31);
+}
+
+:xtrb0 r1, regX is op15_4=0x013 & regX {
+    r1 = (regX >> 24) & 0xFF;
+    C = (r1 != 0);
+}
+:xtrb1 r1, regX is op15_4=0x012 & regX {
+    r1 = (regX >> 16) & 0xFF;
+    C = (r1 != 0);
+}
+:xtrb2 r1, regX is op15_4=0x011 & regX {
+    r1 = (regX >> 8) & 0xFF;
+    C = (r1 != 0);
+}
+:xtrb3 r1, regX is op4_15=0x010 & regX {
+    r1 = regX & 0xFF;
+    C = (r1 != 0);
+}
+
+:zextb regX is op15_4=0x014 & regX {
+    regX = zext(regX:1);
+}
+
+:zexth regX is op15_4=0x016 & regX {
+    regX = zext(regX:2);
+}
+
+# MAC/DSP Extras
+:mfhis regX is op15_4=0x2c3 & regX { regX = hi; }
+:mflos regX is op15_4=0x2c2 & regX { regX = lo; }
+:mthi regX is op15_4=0x2c5 & regX { hi = regX; }
+:mtlo regX is op15_4=0x2c4 & regX { lo = regX; }
+:mfhi regX is op15_4=0x2c7 & regX { regX = hi; }
+:mflo regX is op15_4=0x2c6 & regX { regX = lo; }
+
+# FPU (32-bit escape)
+:fabss fpu_r2, fpu_r1 is fpu_esc16=0xffe0; fpu_op16=0x4400 & fpu_r2 & fpu_r1 { fpu_r2 = abs(fpu_r1); }
+:fnegs fpu_r2, fpu_r1 is fpu_esc16=0xffe0; fpu_op16=0x4c00 & fpu_r2 & fpu_r1 { fpu_r2 = -fpu_r1; }
+:fadds fpu_r2, fpu_r1, fpu_r3 is fpu_esc16=0xffe3; fpu_r1 & fpu_r2 & fpu_r3 { fpu_r2 = fpu_r1 + fpu_r3; }
+:fsubs fpu_r2, fpu_r1, fpu_r3 is fpu_esc16=0xffe4; fpu_r1 & fpu_r2 & fpu_r3 { fpu_r2 = fpu_r1 - fpu_r3; }
+:fmuls fpu_r2, fpu_r1, fpu_r3 is fpu_esc16=0xffe7; fpu_r1 & fpu_r2 & fpu_r3 { fpu_r2 = fpu_r1 * fpu_r3; }
+:fdivs fpu_r2, fpu_r1, fpu_r3 is fpu_esc16=0xffe8; fpu_r1 & fpu_r2 & fpu_r3 { fpu_r2 = fpu_r1 / fpu_r3; }
